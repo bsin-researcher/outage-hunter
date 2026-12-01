@@ -1,0 +1,604 @@
+{
+  "schema": 1,
+  "note": "Incident summaries are adapted from Dan Luu's list of public postmortems (github.com/danluu/post-mortems) and link to each organization's own write-up. 'relation' says how close the match is: 'same' = the source describes the mechanism the detector looks for; 'related' = the same failure class, but the source does not show that exact code shape. 'verified' records how the facts were checked: 'index' = against the danluu/post-mortems summary; 'primary' = re-read in the original postmortem. 'date' is the incident date when the source gives it, else null.",
+  "patterns": [
+    {
+      "id": "int32-id-exhaustion",
+      "title": "32-bit IDs run out",
+      "class": "data",
+      "detector": "auto",
+      "severity": "high",
+      "mechanism": "A primary or foreign key stored as a signed 32-bit integer stops accepting new rows at 2,147,483,647. Inserts fail all at once, usually years after the table was created, and the fix is a long migration on the busiest table.",
+      "look_for": "INT / INTEGER / SERIAL primary keys, foreign keys narrower than the key they reference, Prisma `Int @id @default(autoincrement())`, Django `AutoField`, Rails `id: :integer`.",
+      "fix": "Use BIGINT / BIGSERIAL (Prisma `BigInt`, Django `BigAutoField`) for keys, and make every foreign key the same width as the key it references.",
+      "incidents": [
+        {
+          "org": "GitHub",
+          "date": "2021-05",
+          "url": "https://github.blog/news-insights/company-news/github-availability-report-may-2021/",
+          "summary": "A foreign key on the scoped-tokens table hit the INT32 maximum. Actions, Pages and scoped-token Git operations failed for 9h48m until a migration to INT64.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem",
+          "key": "fk"
+        },
+        {
+          "org": "Heroku",
+          "date": "2023-06-08",
+          "url": "https://status.heroku.com/incidents/2558",
+          "summary": "A foreign key used a smaller type than the primary key it referenced and overflowed, blocking new authorizations and deployments.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem",
+          "key": "fk"
+        },
+        {
+          "org": "Basecamp",
+          "date": "2018-11",
+          "url": "https://web.archive.org/web/20220529044310/https://m.signalvnoise.com/postmortem-on-the-read-only-outage-of-basecamp-on-november-9th-2018/",
+          "summary": "A database hit the integer limit and Basecamp 3 went read-only.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem",
+          "key": null
+        },
+        {
+          "org": "Strava",
+          "date": "2014-07-29",
+          "url": "https://engineering.strava.com/the-upload-outage-of-july-29-2014/",
+          "summary": "A primary key hit the signed integer limit and uploads failed.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem",
+          "key": "pk"
+        }
+      ]
+    },
+    {
+      "id": "xid-wraparound",
+      "title": "Postgres transaction ID wraparound",
+      "class": "data",
+      "detector": "auto",
+      "severity": "high",
+      "mechanism": "Postgres must freeze old transaction IDs (vacuum) before about 2 billion transactions pass, or it stops accepting writes to protect data. The cited outages hit that limit; turning autovacuum off is the most direct way to let it creep up silently.",
+      "look_for": "`autovacuum = off` in postgresql.conf or `-c autovacuum=off`; `autovacuum_enabled = false` on a table.",
+      "fix": "Leave autovacuum on. If a table needs different behaviour, tune its autovacuum thresholds instead, and alert on `age(datfrozenxid)`.",
+      "incidents": [
+        {
+          "org": "Sentry",
+          "date": null,
+          "url": "https://blog.sentry.io/2015/07/23/transaction-id-wraparound-in-postgres",
+          "summary": "Transaction ID wraparound took Sentry down for most of a working day.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Mandrill",
+          "date": null,
+          "url": "https://mailchimp.com/what-we-learned-from-the-recent-mandrill-outage/",
+          "summary": "Transaction ID wraparound caused a partial outage lasting a day and a half.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Joyent",
+          "date": "2015-07-27",
+          "url": "https://web.archive.org/web/20220528044329/https://www.joyent.com/blog/manta-postmortem-7-27-2015",
+          "summary": "Wraparound maintenance took a lock that, combined with a query wanting a global lock, blocked Manta operations.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "regex-backtracking",
+      "title": "Catastrophic regex backtracking",
+      "class": "cpu",
+      "detector": "auto",
+      "severity": "high",
+      "mechanism": "A regex with nested or overlapping unbounded quantifiers can take exponential time on some inputs. One bad input pins every CPU that runs the pattern.",
+      "look_for": "Nested quantifiers such as `(a+)+`, `(\\w+\\s?)*`, `(.*)*`, and several overlapping `.*` in one pattern such as `.*(?:.*=.*)`, in engines that backtrack (Python, JavaScript, Ruby, PHP, Java, .NET). Go and Rust regex engines run in linear time and are skipped.",
+      "fix": "Remove the nesting or overlap, use a linear-time engine (RE2, Rust regex) for untrusted input, and cap input length.",
+      "incidents": [
+        {
+          "org": "Cloudflare",
+          "date": "2019-07-02",
+          "url": "https://web.archive.org/web/20211006055154/https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
+          "summary": "One WAF rule with a backtracking regex exhausted CPU worldwide; about 27 minutes of global downtime.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Stack Exchange",
+          "date": "2016-07-20",
+          "url": "http://web.archive.org/web/20160720200842/https://stackstatus.net/post/147710624694/outage-postmortem-july-20-2016",
+          "summary": "Regex backtracking on one post made health checks fail and took the site down.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "calendar-year-arithmetic",
+      "title": "\"One year from now\" computed by adding 1 to the year",
+      "class": "time",
+      "detector": "auto",
+      "severity": "high",
+      "mechanism": "Adding 1 to the year of today's date fails on February 29: Python raises ValueError, other libraries produce an invalid date or silently roll to March 1.",
+      "look_for": "`date.replace(year=date.year + 1)`, `datetime(d.year + 1, d.month, d.day)`, `setFullYear(d.getFullYear() + 1)`, `new Date(d.getFullYear() + 1, d.getMonth(), d.getDate())`.",
+      "fix": "Use a calendar-aware helper (`dateutil.relativedelta(years=1)`, `date-fns addYears`) and decide explicitly what Feb 29 maps to.",
+      "incidents": [
+        {
+          "org": "Microsoft Azure",
+          "date": "2012-02-29",
+          "url": "https://azure.microsoft.com/en-us/blog/summary-of-windows-azure-service-disruption-on-feb-29th-2012/",
+          "summary": "Code computed a one-year certificate expiry as current date plus one year. On Feb 29 2012 it produced Feb 29 2013, an invalid date; the certificates were rejected and Azure was down globally for most of a day.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "wall-clock-durations",
+      "title": "Measuring durations with the wall clock",
+      "class": "time",
+      "detector": "auto",
+      "severity": "low",
+      "mechanism": "The wall clock can jump backwards (leap seconds, NTP corrections). A duration computed from it can be negative, which crashes code that assumes it is not.",
+      "look_for": "Python `time.time() - start` where `start = time.time()`.",
+      "fix": "Use a monotonic clock for elapsed time: `time.monotonic()` / `time.perf_counter()` in Python.",
+      "incidents": [
+        {
+          "org": "Cloudflare",
+          "date": "2016-12-31",
+          "url": "https://web.archive.org/web/20211104160742/https://blog.cloudflare.com/how-and-why-the-leap-second-affected-cloudflare-dns/",
+          "summary": "During the leap second, Go's time.Now() was wrongly assumed to be monotonic; a negative duration reached rand.Int63n(), which panicked and broke some DNS lookups.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "rm-rf-unguarded-var",
+      "title": "`rm -rf` on a path built from a variable that can be empty",
+      "class": "destructive",
+      "detector": "auto",
+      "severity": "high",
+      "mechanism": "If the variable is empty or unset, `rm -rf \"$DIR/\"*` becomes `rm -rf /*`.",
+      "look_for": "`rm -rf \"$VAR/...\"` or `rm -rf $VAR/*` in shell scripts and Dockerfiles without a `${VAR:?}` guard.",
+      "fix": "Write `rm -rf \"${VAR:?}/\"*` so the shell aborts when VAR is empty, and check that `cd` succeeded before deleting relative paths.",
+      "incidents": [
+        {
+          "org": "Valve (Steam for Linux)",
+          "date": null,
+          "url": "https://github.com/valvesoftware/steam-for-linux/issues/3671",
+          "summary": "Public bug report, not a postmortem: the Steam client for Linux deleted all of a user's local files and directories.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "bug report"
+        }
+      ]
+    },
+    {
+      "id": "migration-lock-queue",
+      "title": "Schema change that queues behind a long query and blocks everything",
+      "class": "data",
+      "detector": "auto",
+      "severity": "medium",
+      "mechanism": "`ALTER TABLE` needs a strong lock. If a long-running query holds a weaker lock, the ALTER waits, and every new query on that table queues behind the ALTER. A migration that takes milliseconds can freeze the table.",
+      "look_for": "Postgres migration SQL that runs `ALTER TABLE` on an existing table without `SET lock_timeout`, or `CREATE INDEX` on an existing table without `CONCURRENTLY`.",
+      "fix": "Set `lock_timeout` (e.g. '2s') and retry, build indexes `CONCURRENTLY`, add constraints `NOT VALID` then `VALIDATE`. For deeper linting see squawk and strong_migrations.",
+      "incidents": [
+        {
+          "org": "GoCardless",
+          "date": null,
+          "url": "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+          "summary": "A very fast migration plus one long-running read query blocked all queries on a critical table for 15 seconds.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "retry-without-backoff",
+      "title": "Retries with no backoff (retry storm)",
+      "class": "load",
+      "detector": "auto",
+      "severity": "medium",
+      "mechanism": "When a dependency slows down, clients that retry immediately multiply its load exactly when it can least handle it, so it never recovers.",
+      "look_for": "Python tenacity `@retry` without `wait=`, urllib3 `Retry(...)` without a non-zero `backoff_factor`, JavaScript `axiosRetry(...)` without `retryDelay`.",
+      "fix": "Exponential backoff with jitter, a retry budget, and a cap on total attempts.",
+      "incidents": [
+        {
+          "org": "Amazon Web Services",
+          "date": null,
+          "url": "https://aws.amazon.com/message/5467D2/",
+          "summary": "Metadata services slowed past timeout values; storage nodes took themselves down and kept retrying, so load on the metadata services could not fall.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Amazon Web Services",
+          "date": null,
+          "url": "https://aws.amazon.com/message/12721/",
+          "summary": "A surge of connection activity overwhelmed devices between AWS's internal and main networks; the resulting latency caused more connection attempts and retries, which kept the congestion going.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Discord",
+          "date": null,
+          "url": "https://status.discordapp.com/incidents/dj3l6lw926kl",
+          "summary": "A flapping service drew a thundering herd of reconnects each time it came back; frontend queues filled and services ran out of memory.",
+          "verified": "index",
+          "relation": "related",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "expired-certificate",
+      "title": "Certificate in the repo that has expired or is about to",
+      "class": "time",
+      "detector": "auto",
+      "severity": "high",
+      "mechanism": "Certificates fail closed: on the expiry date everything that depends on the chain stops working at once.",
+      "look_for": "PEM/CRT certificate files committed to the repo whose notAfter date is in the past or within 30 days.",
+      "fix": "Rotate it, automate renewal, and alert well before notAfter. If it is a deliberate test fixture, ignore it with `outagehunt: ignore`.",
+      "incidents": [
+        {
+          "org": "Mozilla",
+          "date": "2019-05-04",
+          "url": "https://web.archive.org/web/20250303152906/https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+          "summary": "A certificate expired and disabled about 15,000 Firefox add-ons; the fix took roughly 15 to 21 hours for most users and some user data was lost.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "unbounded-local-log",
+      "title": "Log file that grows without bound",
+      "class": "resource",
+      "detector": "auto",
+      "severity": "low",
+      "mechanism": "A log written to local disk with no rotation eventually fills the filesystem, and every other write on that disk starts failing.",
+      "look_for": "Python `logging.FileHandler(...)` or `logging.basicConfig(filename=...)` with no rotating handler in the same file.",
+      "fix": "Use `RotatingFileHandler` / `TimedRotatingFileHandler`, logrotate, or log to stdout and let the platform rotate.",
+      "incidents": [
+        {
+          "org": "Tarsnap",
+          "date": null,
+          "url": "https://mail.tarsnap.com/tarsnap-announce/msg00035.html",
+          "summary": "A batch job's local log grew without bound while its retries kept failing; the full filesystem made other writes fail and the service stopped.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "global-push-no-staged-rollout",
+      "title": "Config or content pushed everywhere at once",
+      "class": "deploy",
+      "detector": "review",
+      "severity": "high",
+      "mechanism": "Code goes through canaries, but configuration, rules and content files often go to every machine at once. A bad one fails everywhere at the same time.",
+      "look_for": "Deploy scripts, CI jobs or admin tools that push config, rules, feature files or content to all regions or hosts in one step, with no canary stage and no automatic rollback.",
+      "fix": "Stage config like code: canary, then a percentage, then everyone, with health checks between stages and a fast kill switch.",
+      "incidents": [
+        {
+          "org": "Cloudflare",
+          "date": "2025-12-05",
+          "url": "https://blog.cloudflare.com/5-december-2025-outage/",
+          "summary": "A config change to disable an internal WAF testing tool went global without a gradual rollout and triggered a Lua exception that returned HTTP 500s.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "CrowdStrike",
+          "date": null,
+          "url": "https://www.crowdstrike.com/falcon-content-update-remediation-and-guidance-hub/",
+          "summary": "A content update with undetected errors passed a buggy validator, shipped, and crashed 8.5 million Windows machines; it was reverted within 78 minutes.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Google Cloud",
+          "date": null,
+          "url": "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW",
+          "summary": "A policy change replicated globally and crash-looped Service Control in every region; the failing code path had no feature flag.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "missing-config-field-crash",
+      "title": "Missing or blank config field crashes or falls back to a dangerous default",
+      "class": "config",
+      "detector": "review",
+      "severity": "high",
+      "mechanism": "Code that trusts config to be complete either crashes on a blank field or quietly uses a default that was never meant for production.",
+      "look_for": "Config and policy loaders that dereference fields without validation, unwrap/assert on parse results in the request path, or fall back to tiny defaults for capacity or safety limits.",
+      "fix": "Validate config semantically before it ships, fail the push (not the server), and make unsafe defaults impossible.",
+      "incidents": [
+        {
+          "org": "Google Cloud",
+          "date": null,
+          "url": "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW",
+          "summary": "Blank fields in a policy triggered a null pointer exception in Service Control; the path lacked error handling.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Amazon Web Services",
+          "date": null,
+          "url": "https://aws.amazon.com/message/74876-2/",
+          "summary": "A config change removed the minimum-healthy-hosts setting for the Seoul EC2 DNS resolver fleet; it fell back to a very low default and in-VPC DNS failed for about 84 minutes.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "cleanup-job-deletes-live",
+      "title": "Automated cleanup deletes things still in use",
+      "class": "destructive",
+      "detector": "review",
+      "severity": "high",
+      "mechanism": "Garbage-collection and age-based cleanup jobs act on whatever their query returns. A wrong query or a stale view of state turns cleanup into mass deletion.",
+      "look_for": "Scheduled jobs that delete resources selected by age, tag or API query, with no dry run, no cap on how much one run may delete, and no check that the resource is unused.",
+      "fix": "Cap deletions per run, soft-delete first, require the selection to look sane (for example refuse if it matches more than N% of resources), and alert on unusual deletion volume.",
+      "incidents": [
+        {
+          "org": "Cloudflare",
+          "date": "2026-02-20",
+          "url": "https://blog.cloudflare.com/cloudflare-outage-february-20-2026/",
+          "summary": "A cleanup task queried an API incorrectly, treated every BYOIP prefix as pending deletion, and removed them.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Travis CI",
+          "date": null,
+          "url": "https://web.archive.org/web/20221220114914/https://blog.travis-ci.com/2016-09-30-the-day-we-deleted-our-vm-images/",
+          "summary": "An age-based image cleanup job deleted the stable base VM images.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Amazon Web Services",
+          "date": null,
+          "url": "https://aws.amazon.com/message/101925/",
+          "summary": "Two DynamoDB DNS processes raced; a cleanup step deleted the plan that one had just applied, leaving dynamodb.us-east-1 with an empty DNS record and cascading into EC2, NLB and Lambda for about 15 hours.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "aggressive-timeouts-self-eviction",
+      "title": "Timeouts or health checks so tight that healthy nodes evict themselves",
+      "class": "load",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "Under load, latency rises past a tight timeout; healthy nodes are marked dead or remove themselves, which pushes more load onto the rest.",
+      "look_for": "Health check and handshake timeouts close to normal latency, liveness probes that restart pods under load, and nodes that leave a cluster on a single slow response.",
+      "fix": "Set timeouts from measured high-percentile latency with headroom, keep liveness checks cheap and separate from readiness, and limit how many nodes can be evicted at once.",
+      "incidents": [
+        {
+          "org": "Amazon Web Services",
+          "date": null,
+          "url": "https://aws.amazon.com/message/65649/",
+          "summary": "SimpleDB handshake latency rose above a too-aggressive timeout; healthy nodes failed handshakes and removed themselves until the timeout was raised by hand.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Chef",
+          "date": null,
+          "url": "https://www.chef.io/blog/2014/07/10/supermarket-intermittent-unresponsiveness-postmortem/",
+          "summary": "The Supermarket site crashed two hours after launch; very low health check timeouts were a main cause.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "connection-pool-exhaustion",
+      "title": "Connection pool exhausted by many small holders",
+      "class": "resource",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "Each request holds a database connection a little longer than needed (an extra transaction, a slow call inside it). No single query is slow, but the pool runs dry and everything waits.",
+      "look_for": "Transactions opened around code that does not need them, network calls made while a transaction is open, and pool sizes that do not match the database's connection limit.",
+      "fix": "Keep transactions short and free of network calls, measure pool wait time per endpoint, and size pools against the database limit across all instances.",
+      "incidents": [
+        {
+          "org": "incident.io",
+          "date": null,
+          "url": "https://incident.io/blog/database-performance",
+          "summary": "Requests waited up to 20 seconds for a pooled connection; the cause was an unnecessary transaction wrapping every Slack modal submission.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "GitHub",
+          "date": null,
+          "url": "https://github.blog/2022-03-23-an-update-on-recent-service-disruptions/",
+          "summary": "Peak load repeatedly exhausted ProxySQL connections on a shared MySQL cluster, forcing four primary failovers in a week.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "cache-ttl-write-amplification",
+      "title": "Cache TTL change that multiplies load on the database",
+      "class": "load",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "Shortening a cache TTL increases cache refills and writes. Combined with traffic that has grown quietly, the backing store tips over at the next peak.",
+      "look_for": "TTL constants and cache config changes in a diff, especially on hot keys, without a load estimate.",
+      "fix": "Treat TTL changes as capacity changes: estimate the refill rate, roll out gradually, and watch the backing store.",
+      "incidents": [
+        {
+          "org": "GitHub",
+          "date": null,
+          "url": "https://github.blog/news-insights/company-news/addressing-githubs-recent-availability-issues-2/",
+          "summary": "A user-settings cache TTL was cut from 12h to 2h while two client apps had quietly grown read traffic 10x; at Monday's peak the auth database cluster was overwhelmed and most GitHub services were affected.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "poison-pill-message",
+      "title": "One bad message crashes every worker",
+      "class": "resilience",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "A message that makes the handler panic is retried forever and crashes each worker that picks it up.",
+      "look_for": "Queue consumers without per-message error isolation, without a retry limit, or without a dead-letter queue.",
+      "fix": "Catch and isolate per-message failures, cap retries, move failing messages to a dead-letter queue, and split work by type.",
+      "incidents": [
+        {
+          "org": "incident.io",
+          "date": null,
+          "url": "https://incident.io/blog/intermittent-downtime",
+          "summary": "A bad event in the async worker queue triggered unhandled panics that repeatedly crashed the app.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "stale-planner-statistics",
+      "title": "Database upgrade leaves the query planner without statistics",
+      "class": "data",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "After a major-version upgrade or restore, table statistics can be missing or stale, so the planner picks full scans and every query goes to disk.",
+      "look_for": "Upgrade and failover runbooks that do not run ANALYZE after the final step.",
+      "fix": "Run ANALYZE as the last step of every upgrade, and check query plans on the new primary before cutover.",
+      "incidents": [
+        {
+          "org": "CircleCI",
+          "date": "2025-04-04",
+          "url": "https://discuss.circleci.com/t/post-incident-report-april-4-2025-delays-in-starting-workflows/53113",
+          "summary": "A second major-version upgrade in the same deployment made fresh statistics stale; after cutover every query hit disk and the team re-promoted the old database.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "leak-when-dependency-down",
+      "title": "Memory leak that only appears when a dependency is unreachable",
+      "class": "resource",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "Error paths are rarely exercised. When a dependency goes away, a retry loop or buffer on the error path slowly consumes memory until the host fails.",
+      "look_for": "Retry loops and buffers on error paths that allocate per attempt, unbounded in-memory queues, and background agents with no graceful degradation.",
+      "fix": "Bound every buffer and queue, test with the dependency down for hours, and alert on memory growth per process.",
+      "incidents": [
+        {
+          "org": "Amazon Web Services",
+          "date": null,
+          "url": "https://aws.amazon.com/message/680342/",
+          "summary": "A reporting agent on EBS storage servers leaked memory while it could not reach its collection server; with no graceful degradation, servers ran out of memory.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Skyliner",
+          "date": "2017-01-19",
+          "url": "https://web.archive.org/web/20251230063242/https://blog.skyliner.io/post-mortem-outages-on-1-19-17-and-1-23-17-3f65cc6f693e",
+          "summary": "A memory leak in a third-party library made Skyliner unavailable twice.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "non-atomic-batch-job",
+      "title": "Batch job that marks work done only at the end",
+      "class": "correctness",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "If a batch job processes items first and records completion only when the whole batch finishes, every crash or overlap repeats the work.",
+      "look_for": "Cron jobs that send email, charge cards or call external APIs in a loop and update a done flag after the loop.",
+      "fix": "Mark each item as claimed before acting (or use an idempotency key), and prevent overlapping runs.",
+      "incidents": [
+        {
+          "org": "Google",
+          "date": null,
+          "url": "https://gist.github.com/jomo/2bae3821acb433d0446d",
+          "summary": "A cron job sent mail to everyone marked as waiting and cleared the flag only at the end; people received the same email more than 20 times.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    },
+    {
+      "id": "thundering-herd-on-restart",
+      "title": "Thundering herd when a service restarts",
+      "class": "load",
+      "detector": "review",
+      "severity": "medium",
+      "mechanism": "When a service comes back, every client and every restarted task reconnects or reloads at the same moment and knocks it, or its backing store, over again.",
+      "look_for": "Reconnect logic without jittered backoff, caches that all warm on startup, and tasks that all load from the same store when they restart.",
+      "fix": "Jittered reconnect backoff, staggered restarts, admission control while warming up, and load shedding.",
+      "incidents": [
+        {
+          "org": "Google Cloud",
+          "date": null,
+          "url": "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW",
+          "summary": "When Service Control tasks restarted, a thundering herd overloaded Spanner and stretched recovery in large regions to up to 2h40m.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        },
+        {
+          "org": "Discord",
+          "date": null,
+          "url": "https://status.discordapp.com/incidents/dj3l6lw926kl",
+          "summary": "Clients reconnecting to a flapping service as a thundering herd filled frontend queues until services ran out of memory.",
+          "verified": "index",
+          "relation": "same",
+          "kind": "postmortem"
+        }
+      ]
+    }
+  ]
+}

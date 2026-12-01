@@ -1,0 +1,18 @@
+{
+  "name": "outage-hunter",
+  "version": "0.1.0",
+  "description": "Find the exact bugs behind real public outages (GitHub, Cloudflare, AWS, Azure, Heroku and more) in your code. Every finding cites the postmortem.",
+  "license": "MIT",
+  "keywords": [
+    "reliability",
+    "sre",
+    "postmortem",
+    "outage",
+    "audit",
+    "skill"
+  ],
+  "author": {
+    "name": "bsin-researcher"
+  },
+  "icon": ".claude-plugin/icon.png"
+}

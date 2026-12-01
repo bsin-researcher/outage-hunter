@@ -1,0 +1,35 @@
+name: OutageHunter
+description: Find the bugs behind real public outages (GitHub, Cloudflare, Azure, Heroku and more) in your code, as annotations on your pull request.
+author: bsin-researcher
+branding:
+  icon: alert-triangle
+  color: red
+inputs:
+  path:
+    description: Folder or file to scan, relative to the repository root.
+    default: "."
+  min-severity:
+    description: Lowest severity to report (low, medium or high).
+    default: medium
+  fail-on:
+    description: Fail the job when a finding is at least this severe (low, medium, high or never).
+    default: high
+  include-tests:
+    description: Also scan test, fixture and example folders ("true" or "false").
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Run OutageHunter
+      shell: bash
+      env:
+        OH_PATH: ${{ inputs.path }}
+        OH_MIN: ${{ inputs.min-severity }}
+        OH_FAIL: ${{ inputs.fail-on }}
+        OH_TESTS: ${{ inputs.include-tests }}
+        OH_SCRIPT: ${{ github.action_path }}/skills/outage-hunter/scripts/outagehunt.py
+      run: |
+        args=("$OH_PATH" --format github --min-severity "$OH_MIN" --fail-on "$OH_FAIL")
+        if [ "$OH_TESTS" = "true" ]; then args+=(--include-tests); fi
+        if python3 -c "" >/dev/null 2>&1; then py=python3; else py=python; fi
+        "$py" "$OH_SCRIPT" "${args[@]}"
