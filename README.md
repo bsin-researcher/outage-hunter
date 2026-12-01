@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: bsin-researcher/outage-hunter@v0
+      - uses: bsin-researcher/outage-hunter@v0   # or @main
         with:
           fail-on: high   # low, medium, high or never
 ```
